@@ -152,8 +152,8 @@
 				 * out solve branches that don't lead to a solution.
 				 */
 				// int* solutionRound;
-				// Recursion rounds fit into an unsigned 8-bit integer.
-				std::uint8_t* solutionRound;
+				// Round values fit into 16 bits, reducing memory usage.
+				std::uint16_t* solutionRound;
 
 				/**
 				 * The 729 integers that make up a the possible
@@ -167,10 +167,9 @@
 				 * a possibility.
 				 */
 				// int* possibilities;
-				// Zero represents an available candidate.
-				// Non-zero values store the first elimination round.
-				// The round number fits into an unsigned 8-bit integer.
-				std::uint8_t* possibilities;
+				// Store candidate elimination rounds using 16-bit integers.
+				// Zero still represents an available candidate.
+				std::uint16_t* possibilities;
 
 				/**
 				 * An array the size of the board (81) containing each
