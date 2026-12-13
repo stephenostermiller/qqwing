@@ -172,6 +172,12 @@
 				std::uint16_t* possibilities;
 
 				/**
+				 * Available candidates for each cell.
+				 * Bit i is set if value i+1 is still possible.
+				 */
+				std::uint16_t candidateMasks[BOARD_SIZE];
+
+				/**
 				 * An array the size of the board (81) containing each
 				 * of the numbers 0-n exactly once.  This array may
 				 * be shuffled so that operations that need to
@@ -240,6 +246,7 @@
 				bool hiddenPairInColumn(int round);
 				bool hiddenPairInSection(int round);
 				void mark(int position, int round, int value);
+				inline void eliminateCandidate(int index, int position, int valIndex, int round);
 				int findPositionWithFewestPossibilities();
 				bool handleNakedPairs(int round);
 				int countPossibilities(int position);

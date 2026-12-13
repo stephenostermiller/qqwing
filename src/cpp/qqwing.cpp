@@ -140,7 +140,14 @@ namespace qqwing {
 
 	// Board geometry is fixed; compute peer offsets once for all boards.
 	static const PeerTable peerTable;
-}
+	}
+
+	inline void SudokuBoard::eliminateCandidate(
+			int index, int position, int valIndex, int round){
+
+		possibilities[index] = round;
+		candidateMasks[position] &= ~(1u << valIndex);
+	}
 
 	/**
 	 * Create a new Sudoku board
@@ -217,6 +224,7 @@ namespace qqwing {
 		}}
 		{for (int i=0; i<BOARD_SIZE; i++){
 			solutionRound[i] = 0;
+			candidateMasks[i] = (1u << ROW_COL_SEC_SIZE)-1;
 		}}
 		{for (int i=0; i<POSSIBILITY_SIZE; i++){
 			possibilities[i] = 0;
@@ -647,6 +655,11 @@ namespace qqwing {
 		{for (int i=0; i<POSSIBILITY_SIZE; i++){
 			if (possibilities[i] == round){
 				possibilities[i] = 0;
+
+				int position = i/ROW_COL_SEC_SIZE;
+				int valIndex = i%ROW_COL_SEC_SIZE;
+
+				candidateMasks[position] |= (1u << valIndex);
 			}
 		}}
 
@@ -769,7 +782,7 @@ namespace qqwing {
 							int position = rowColumnToCell(row2, col2);
 							int valPos = getPossibilityIndex(valIndex,position);
 							if (col != col2 && possibilities[valPos] == 0){
-								possibilities[valPos] = round;
+								eliminateCandidate(valPos,position,valIndex,round);
 								doneSomething = true;
 							}
 						}
@@ -818,7 +831,7 @@ namespace qqwing {
 							int position = rowColumnToCell(row2, col2);
 							int valPos = getPossibilityIndex(valIndex,position);
 							if (row != row2 && possibilities[valPos] == 0){
-								possibilities[valPos] = round;
+								eliminateCandidate(valPos,position,valIndex,round);
 								doneSomething = true;
 							}
 						}
@@ -862,7 +875,7 @@ namespace qqwing {
 						int section2 = cellToSection(position);
 						int valPos = getPossibilityIndex(valIndex,position);
 						if (section != section2 && possibilities[valPos] == 0){
-							possibilities[valPos] = round;
+							eliminateCandidate(valPos,position,valIndex,round);
 							doneSomething = true;
 						}
 					}}
@@ -905,7 +918,7 @@ namespace qqwing {
 						int section2 = cellToSection(position);
 						int valPos = getPossibilityIndex(valIndex,position);
 						if (section != section2 && possibilities[valPos] == 0){
-							possibilities[valPos] = round;
+							eliminateCandidate(valPos,position,valIndex,round);
 							doneSomething = true;
 						}
 					}}
@@ -944,8 +957,10 @@ namespace qqwing {
 		for (int valIndex=0; valIndex<ROW_COL_SEC_SIZE; valIndex++){
 			int valPos1 = getPossibilityIndex(valIndex,position1);
 			int valPos2 = getPossibilityIndex(valIndex,position2);
-			if (possibilities[valPos1] == 0 && possibilities[valPos2] == 0){
-				possibilities[valPos2] = round;
+			if (possibilities[valPos1] == 0 &&
+				possibilities[valPos2] == 0){
+
+				eliminateCandidate(valPos2,position2,valIndex,round);
 				doneSomething = true;
 			}
 		}
@@ -996,11 +1011,11 @@ namespace qqwing {
 									int valPos1 = getPossibilityIndex(valIndex3,position1);
 									int valPos2 = getPossibilityIndex(valIndex3,position2);
 									if (possibilities[valPos1] == 0){
-										possibilities[valPos1] = round;
+										eliminateCandidate(valPos1,position1,valIndex3,round);
 										doneSomething = true;
 									}
 									if (possibilities[valPos2] == 0){
-										possibilities[valPos2] = round;
+										eliminateCandidate(valPos2,position2,valIndex3,round);
 										doneSomething = true;
 									}
 								}
@@ -1061,11 +1076,11 @@ namespace qqwing {
 									int valPos1 = getPossibilityIndex(valIndex3,position1);
 									int valPos2 = getPossibilityIndex(valIndex3,position2);
 									if (possibilities[valPos1] == 0){
-										possibilities[valPos1] = round;
+										eliminateCandidate(valPos1,position1,valIndex3,round);
 										doneSomething = true;
 									}
 									if (possibilities[valPos2] == 0){
-										possibilities[valPos2] = round;
+										eliminateCandidate(valPos2,position2,valIndex3,round);
 										doneSomething = true;
 									}
 								}
@@ -1126,11 +1141,11 @@ namespace qqwing {
 									int valPos1 = getPossibilityIndex(valIndex3,position1);
 									int valPos2 = getPossibilityIndex(valIndex3,position2);
 									if (possibilities[valPos1] == 0){
-										possibilities[valPos1] = round;
+										eliminateCandidate(valPos1,position1,valIndex3,round);
 										doneSomething = true;
 									}
 									if (possibilities[valPos2] == 0){
-										possibilities[valPos2] = round;
+										eliminateCandidate(valPos2,position2,valIndex3,round);
 										doneSomething = true;
 									}
 								}
@@ -1337,38 +1352,46 @@ namespace qqwing {
 	 * @param round Round to mark for rollback purposes
 	 * @param value The value to go in the square at the given position
 	 */
+	void SudokuBoard::mark(int position, int round, int value){
+		if (solution[position] != 0)
+			throw ("Marking position that already has been marked.");
 
-void SudokuBoard::mark(int position, int round, int value){
-	if (solution[position] != 0) throw ("Marking position that already has been marked.");
-	if (solutionRound[position] != 0) throw ("Marking position that was marked another round.");
-	int valIndex = value-1;
-	solution[position] = value;
+		if (solutionRound[position] != 0)
+			throw ("Marking position that was marked another round.");
 
-	int possInd = getPossibilityIndex(valIndex,position);
-	if (possibilities[possInd] != 0) throw ("Marking impossible position.");
+		int valIndex = value-1;
+		solution[position] = value;
 
-	solutionRound[position] = round;
+		int possInd = getPossibilityIndex(valIndex,position);
 
-	// Eliminate this value from the 20 distinct peers.
-	const unsigned short* offsets = peerTable.offsets[position];
+		if (possibilities[possInd] != 0)
+			throw ("Marking impossible position.");
 
-	for (int i=0; i<PEER_COUNT; i++){
-		int valPos = offsets[i]+valIndex;
+		solutionRound[position] = round;
 
-		if (possibilities[valPos] == 0){
-			possibilities[valPos] = round;
+		// Eliminate this value from the 20 distinct peers.
+		const unsigned short* offsets = peerTable.offsets[position];
+
+		for (int i=0; i<PEER_COUNT; i++){
+			int valPos = offsets[i]+valIndex;
+
+			if (possibilities[valPos] == 0){
+				int peer = offsets[i]/ROW_COL_SEC_SIZE;
+
+				eliminateCandidate(valPos,peer,valIndex,round);
+			}
+		}
+
+		// A marked cell has no remaining candidates.
+		int base = getPossibilityIndex(0,position);
+
+		for (int i=0; i<ROW_COL_SEC_SIZE; i++){
+			if (possibilities[base+i] == 0){
+				eliminateCandidate(base+i,position,i,round);
+			}
 		}
 	}
 
-	// A marked cell has no remaining candidates.
-	int base = getPossibilityIndex(0,position);
-
-	for (int i=0; i<ROW_COL_SEC_SIZE; i++){
-		if (possibilities[base+i] == 0){
-			possibilities[base+i] = round;
-		}
-	}
-}
 
 	/**
 	 * print the given BOARD_SIZEd array of ints
