@@ -201,7 +201,19 @@ int main(int argc, char *argv[]){
 		}
 
 		// Initialize the random number generator
-		srand ( unsigned ( time(0) ) );
+		// srand ( unsigned ( time(0) ) );
+
+		// Allow a fixed random seed for reproducible performance benchmarks.
+		// If QQWING_SEED is not set, preserve the original time-based seeding.
+		const char* seed = getenv("QQWING_SEED");
+
+		if (seed != NULL){
+			srand(static_cast<unsigned>(
+				strtoul(seed, NULL, 10)
+			));
+		} else {
+			srand(unsigned(time(0)));
+		}
 
 		// If printing out CSV, print a header
 		if (printStyle == SudokuBoard::CSV){

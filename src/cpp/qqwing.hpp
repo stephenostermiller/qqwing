@@ -223,9 +223,13 @@
 				bool solve(int round);
 				int countSolutions(bool limitToTwo);
 				int countSolutions(int round, bool limitToTwo);
-				bool guess(int round, int guessNumber);
+				int findGuessCandidates(int& position, int* values);
+				void markGuess(int round, int position, int value);
 				bool isImpossible();
+				enum BoardState { UNDECIDED, SOLVED, IMPOSSIBLE };
+				int boardState();
 				void rollbackRound(int round);
+				void rollbackRounds(int firstRound, int lastRound);
 				bool pointingRowReduction(int round);
 				bool rowBoxReduction(int round);
 				bool colBoxReduction(int round);

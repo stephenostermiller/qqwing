@@ -1,0 +1,16 @@
+# QQWing benchmark workloads (DRAFT – to be agreed by all members before baseline-v0)
+#
+# Format: name | QQWING_SEED | qqwing arguments | stdin input file ('-' for none)
+# Paths are relative to the repository root. Workloads whose input file does
+# not exist are skipped with a warning.
+#
+# Aim for >= 1 s per run on g0 so that start-up cost and timer noise are negligible.
+
+# Generation: exercises the solver (incl. guessing/rollback) and uniqueness checks.
+gen-1000          | 42 | --generate 1000 --one-line                     | -
+gen-expert-500    | 42 | --generate 500 --difficulty expert --one-line  | -
+
+# Solving: fixed datasets prepared by Member 2 (easy = logic only, hard = needs guessing).
+solve-easy        | 42 | --solve --one-line                             | bench/data/easy.txt
+solve-hard        | 42 | --solve --one-line                             | bench/data/hard.txt
+solve-hard-count  | 42 | --solve --count-solutions --one-line           | bench/data/hard.txt

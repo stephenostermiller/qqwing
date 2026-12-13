@@ -105,14 +105,20 @@ namespace qqwing {
 	static inline int rowColumnToCell(int row, int column);
 	static inline int sectionToCell(int section, int offset);
 
+	// Arrays are a bit longer than needed (multiple of 8) and the extra
+	// entries stay 0.  GCC only vectorizes the rollback loops when their
+	// length fits whole vectors, and solution[BOARD_SIZE] is the sentinel.
+	static const int BOARD_SIZE_PADDED = 88;
+	static const int POSSIBILITY_SIZE_PADDED = 736;
+
 	/**
 	 * Create a new Sudoku board
 	 */
 	SudokuBoard::SudokuBoard() :
 		puzzle ( new int[BOARD_SIZE] ),
-		solution ( new int[BOARD_SIZE] ),
-		solutionRound ( new int[BOARD_SIZE] ),
-		possibilities ( new int[POSSIBILITY_SIZE] ),
+		solution ( new int[BOARD_SIZE_PADDED]() ),
+		solutionRound ( new int[BOARD_SIZE_PADDED]() ),
+		possibilities ( new int[POSSIBILITY_SIZE_PADDED]() ),
 		randomBoardArray ( new int[BOARD_SIZE] ),
 		randomPossibilityArray ( new int[ROW_COL_SEC_SIZE] ),
 		recordHistory ( false ),
@@ -520,16 +526,23 @@ namespace qqwing {
 		lastSolveRound = round;
 
 		while (singleSolveMove(round)){
-			if (isSolved()) return true;
-			if (isImpossible()) return false;
+			int state = boardState();
+			if (state == SOLVED) return true;
+			if (state == IMPOSSIBLE) return false;
 		}
 
 		int nextGuessRound = round+1;
 		int nextRound = round+2;
-		for (int guessNumber=0; guess(nextGuessRound, guessNumber); guessNumber++){
+		// Choose the guess cell and its candidates once for this level:
+		// every failed guess is fully rolled back, so the board (and
+		// therefore the chosen cell) is the same for every guess.
+		int guessPosition;
+		int guessValues[ROW_COL_SEC_SIZE];
+		int guessCount = findGuessCandidates(guessPosition, guessValues);
+		for (int guessNumber=0; guessNumber<guessCount; guessNumber++){
+			markGuess(nextGuessRound, guessPosition, guessValues[guessNumber]);
 			if (isImpossible() || !solve(nextRound)){
-				rollbackRound(nextRound);
-				rollbackRound(nextGuessRound);
+				rollbackRounds(nextGuessRound, nextRound);
 			} else {
 				return true;
 			}
@@ -576,11 +589,12 @@ namespace qqwing {
 
 	int SudokuBoard::countSolutions(int round, bool limitToTwo){
 		while (singleSolveMove(round)){
-			if (isSolved()){
+			int state = boardState();
+			if (state == SOLVED){
 				rollbackRound(round);
 				return 1;
 			}
-			if (isImpossible()){
+			if (state == IMPOSSIBLE){
 				rollbackRound(round);
 				return 0;
 			}
@@ -588,7 +602,13 @@ namespace qqwing {
 
 		int solutions = 0;
 		int nextRound = round+1;
-		for (int guessNumber=0; guess(nextRound, guessNumber); guessNumber++){
+		// Each recursive call rolls back its own round (including the
+		// guess), so the cell and candidates can be chosen once.
+		int guessPosition;
+		int guessValues[ROW_COL_SEC_SIZE];
+		int guessCount = findGuessCandidates(guessPosition, guessValues);
+		for (int guessNumber=0; guessNumber<guessCount; guessNumber++){
+			markGuess(nextRound, guessPosition, guessValues[guessNumber]);
 			solutions += countSolutions(nextRound, limitToTwo);
 			if (limitToTwo && solutions >=2){
 				rollbackRound(round);
@@ -600,47 +620,82 @@ namespace qqwing {
 	}
 
 	void SudokuBoard::rollbackRound(int round){
-		if (logHistory || recordHistory) addHistoryItem(new LogItem(round, LogItem::ROLLBACK));
-		{for (int i=0; i<BOARD_SIZE; i++){
-			if (solutionRound[i] == round){
-				solutionRound[i] = 0;
-				solution[i] = 0;
-			}
-		}}
-		{for (int i=0; i<POSSIBILITY_SIZE; i++){
-			if (possibilities[i] == round){
-				possibilities[i] = 0;
-			}
-		}}
+		rollbackRounds(round, round);
+	}
 
-		while(solveInstructions->size() > 0 && solveInstructions->back()->getRound() == round){
+	/**
+	 * Undo all rounds from firstRound to lastRound in one pass over the
+	 * board.  The loops have no "if" inside (each entry is either kept or
+	 * set to 0), which lets GCC turn them into vector instructions.
+	 */
+	void SudokuBoard::rollbackRounds(int firstRound, int lastRound){
+		if (logHistory || recordHistory){
+			for (int round=lastRound; round>=firstRound; round--){
+				addHistoryItem(new LogItem(round, LogItem::ROLLBACK));
+			}
+		}
+		for (int i=0; i<BOARD_SIZE_PADDED; i++){
+			bool undo = solutionRound[i] >= firstRound && solutionRound[i] <= lastRound;
+			solutionRound[i] = undo ? 0 : solutionRound[i];
+			solution[i] = undo ? 0 : solution[i];
+		}
+		for (int i=0; i<POSSIBILITY_SIZE_PADDED; i++){
+			int round = possibilities[i];
+			possibilities[i] = (round >= firstRound && round <= lastRound) ? 0 : round;
+		}
+
+		// Instructions are stored in round order, so the ones to undo are
+		// at the end.
+		while(solveInstructions->size() > 0
+				&& solveInstructions->back()->getRound() >= firstRound
+				&& solveInstructions->back()->getRound() <= lastRound){
 			solveInstructions->pop_back();
 		}
 	}
 
+	/**
+	 * First unsolved cell at or after position.  solution[BOARD_SIZE] is
+	 * always 0 (sentinel), so the loop stops there without a bound check.
+	 */
+	static inline int nextUnsolvedCell(const int* solution, int position){
+		while (solution[position] != 0) position++;
+		return position;
+	}
+
+	/**
+	 * Whether the cell still has a possible value.
+	 */
+	static inline bool hasPossibility(const int* possibilities, int position){
+		for (int valIndex=0; valIndex<ROW_COL_SEC_SIZE; valIndex++){
+			if (possibilities[getPossibilityIndex(valIndex,position)] == 0) return true;
+		}
+		return false;
+	}
+
 	bool SudokuBoard::isSolved(){
-		{for (int i=0; i<BOARD_SIZE; i++){
-			if (solution[i] == 0){
-				return false;
-			}
-		}}
-		return true;
+		return nextUnsolvedCell(solution, 0) == BOARD_SIZE;
 	}
 
 	bool SudokuBoard::isImpossible(){
-		for (int position=0; position<BOARD_SIZE; position++){
-			if (solution[position] == 0){
-				int count = 0;
-				for (int valIndex=0; valIndex<ROW_COL_SEC_SIZE; valIndex++){
-					int valPos = getPossibilityIndex(valIndex,position);
-					if (possibilities[valPos] == 0) count++;
-				}
-				if (count == 0) {
-					return true;
-				}
-			}
+		for (int position = nextUnsolvedCell(solution, 0);
+				position < BOARD_SIZE;
+				position = nextUnsolvedCell(solution, position+1)){
+			if (!hasPossibility(possibilities, position)) return true;
 		}
 		return false;
+	}
+
+	/**
+	 * Does isSolved() and isImpossible() in one pass over the board.
+	 */
+	int SudokuBoard::boardState(){
+		int position = nextUnsolvedCell(solution, 0);
+		if (position == BOARD_SIZE) return SOLVED;
+		do {
+			if (!hasPossibility(possibilities, position)) return IMPOSSIBLE;
+			position = nextUnsolvedCell(solution, position+1);
+		} while (position < BOARD_SIZE);
+		return UNDECIDED;
 	}
 
 	int SudokuBoard::findPositionWithFewestPossibilities(){
@@ -663,23 +718,27 @@ namespace qqwing {
 		return bestPosition;
 	}
 
-	bool SudokuBoard::guess(int round, int guessNumber){
-		int localGuessCount = 0;
-		int position = findPositionWithFewestPossibilities();
+	/**
+	 * Choose the cell to guess (the first cell, in random order, with the
+	 * fewest possibilities) and collect its possible values in the random
+	 * value order.  Returns the number of values written to values.
+	 */
+	int SudokuBoard::findGuessCandidates(int& position, int* values){
+		position = findPositionWithFewestPossibilities();
+		int count = 0;
 		{for (int i=0; i<ROW_COL_SEC_SIZE; i++){
 			int valIndex = randomPossibilityArray[i];
 			int valPos = getPossibilityIndex(valIndex,position);
 			if (possibilities[valPos] == 0){
-				if (localGuessCount == guessNumber){
-					int value = valIndex+1;
-					if (logHistory || recordHistory) addHistoryItem(new LogItem(round, LogItem::GUESS, value, position));
-					mark(position, round, value);
-					return true;
-				}
-				localGuessCount++;
+				values[count++] = valIndex+1;
 			}
 		}}
-		return false;
+		return count;
+	}
+
+	void SudokuBoard::markGuess(int round, int position, int value){
+		if (logHistory || recordHistory) addHistoryItem(new LogItem(round, LogItem::GUESS, value, position));
+		mark(position, round, value);
 	}
 
 	bool SudokuBoard::singleSolveMove(int round){
