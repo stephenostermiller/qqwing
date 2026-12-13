@@ -148,8 +148,8 @@ namespace qqwing {
 	SudokuBoard::SudokuBoard() :
 		puzzle ( new int[BOARD_SIZE] ),
 		solution ( new int[BOARD_SIZE] ),
-		solutionRound ( new int[BOARD_SIZE] ),
-		possibilities ( new int[POSSIBILITY_SIZE] ),
+		solutionRound ( new std::uint16_t[BOARD_SIZE] ),
+		possibilities ( new std::uint16_t[POSSIBILITY_SIZE] ),
 		randomBoardArray ( new int[BOARD_SIZE] ),
 		randomPossibilityArray ( new int[ROW_COL_SEC_SIZE] ),
 		recordHistory ( false ),
