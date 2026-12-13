@@ -523,3 +523,151 @@ Possible explanations:
 ### Conclusion
 
 The optimization provisionally improves overall performance while preserving the tested program behavior. Retain it for further evaluation on fixed solving datasets and in combination with subsequent optimizations.
+
+## M1.3 — Candidate bitmasks
+
+### Motivation
+
+Profiling identified repeated candidate scans as a significant contributor to execution time. Several frequently executed functions inspect nine separate candidate entries for each Sudoku cell.
+
+In the profile following M1.2, onlyPossibilityForCell(), isImpossible(), countPossibilities(), arePossibilitiesSame(), removePossibilitiesInOneFromTwo() and findPositionWithFewestPossibilities() collectively accounted for 35% of sampled CPU cycles.
+
+### Optimization
+
+Maintain an auxiliary 9-bit candidate representation using a 16-bit unsigned integer for each cell.
+
+Retain the original elimination-round array to preserve the existing backtracking mechanism.
+
+Synchronize both representations during initialization, candidate elimination and rollback.
+
+Introduce an inline eliminateCandidate() helper to centralize candidate elimination.
+
+Precompute a 512-entry population-count lookup table.
+
+Optimize the following functions:
+
+- countPossibilities(): replace candidate scans with population-count lookups.
+- arePossibilitiesSame(): compare candidate masks directly.
+- isImpossible(): test whether an unsolved cell has a zero mask.
+- onlyPossibilityForCell(): use a single-bit test and trailing-zero count.
+- removePossibilitiesInOneFromTwo(): calculate candidate intersections using bitwise AND.
+- findPositionWithFewestPossibilities(): replace candidate scans with population-count lookups.
+
+Preserve the original solving order, randomized traversal and rollback semantics.
+
+### Relevant lecture concepts
+
+- Arithmetic with flags (slide 50).
+- Flag representation (slide 51).
+- Precomputation (slide 57).
+- Data structure augmentation (slide 67).
+- Packing (slide 70).
+
+### Memory trade-off
+
+The auxiliary candidate mask array requires 162 additional bytes per board.
+
+The population-count lookup table requires 512 shared bytes.
+
+Total per-board array storage is 2,790 bytes, compared with 4,248 bytes in the original implementation, corresponding to a reduction of 34.32%.
+
+The shared peer table and population-count table together require 3,752 bytes.
+
+### Hypothesis
+
+Replacing repeated candidate scans with bitwise operations should reduce executed instructions, branches and CPU cycles.
+
+An additional CPU cycle reduction of approximately 5–10% was expected. Additional synchronization costs during candidate elimination and rollback could partially offset these benefits.
+
+### Benchmark configuration
+
+- Machine: g0
+- CPU: Intel Xeon E-2388G
+- Compiler: GCC 14.2.0
+- Compiler flags: -g -O2
+- Workload: Generation of 1,000 Sudoku puzzles
+- Random seed: 42
+- Repetitions: 5
+- Reference implementation: 87c72c9 (peer tables and 16-bit packing)
+- Optimized commit: see bitmasks-commit.txt
+- Date: 2026-12-13
+
+### Measured results
+
+| Metric | Before M1.3 | After M1.3 | Reduction |
+|---|---:|---:|---:|
+| CPU cycles | 22,127,246,500 | 16,375,819,986 | 25.99% |
+| Instructions | 42,706,603,339 | 29,752,508,880 | 30.33% |
+| Branches | 10,649,155,473 | 7,876,333,090 | 26.04% |
+| Branch misses | 359,183,863 | 287,801,723 | 19.87% |
+| Runtime | 4.72586 s | 3.49740 s | 25.99% |
+| IPC | 1.93 | 1.82 | — |
+
+The incremental speedup is approximately 1.35×.
+
+The combined speedup relative to the original baseline is approximately 1.37×.
+
+### Correctness verification
+
+- All 28 application tests passed on g0.
+- The generated output for 1,000 Sudoku puzzles using seed 42 was byte-for-byte identical to the original baseline.
+- Additional local synchronization assertions verified the consistency of candidate masks and elimination-round entries during tested solving operations.
+
+### Discussion
+
+The optimization substantially exceeded the expected performance improvement of 5–10%.
+
+The instruction count decreased by 30.33%, indicating that replacing repeated candidate scans with compact bitwise operations eliminated considerable computational work.
+
+IPC decreased from 1.93 to 1.82. However, the reduced instruction count more than compensated for this change, resulting in a CPU cycle reduction of 25.99%.
+
+The branch miss rate increased slightly, but the absolute number of branch misses decreased by 19.87%.
+
+The optimization demonstrates the benefits of data structure augmentation: maintaining additional information increases update costs but can substantially reduce the cost of frequent queries.
+
+### Conclusion
+
+Candidate bitmasks produced the largest performance improvement among Member 1's experiments.
+
+The combined implementation reduces CPU cycles by 26.92%, execution time by 26.90% and executed instructions by 33.37% relative to the original baseline.
+
+The optimization is retained. Further profiling and benchmarking on fixed solving datasets are required before final integration with the other team members' optimizations.
+
+### Post-optimization profiling
+
+Optimized commit: `93a1c2a1d9b33d7ce83ed7b074f9fab76a2b0e1b`
+
+The optimized implementation was profiled using `perf record -e cycles:u` on g0 with a fixed seed of 42 and a workload of 1,000 generated Sudoku puzzles.
+
+The profiler collected 14,021 samples with zero lost samples.
+
+The estimated total event count was 16,329,898,673 cycles.
+
+#### Comparison with the peer-table profile
+
+| Function | Previous cycle share | Current cycle share | Estimated absolute cycle reduction |
+|---|---:|---:|---:|
+| onlyPossibilityForCell() | 13.44% | 3.62% | 80.2% |
+| countPossibilities() | 8.22% | 3.35% | 70.1% |
+| isImpossible() | 8.88% | 5.70% | 52.9% |
+| findPositionWithFewestPossibilities() | 1.19% | 1.08% | 33.4% |
+| mark() | 4.61% | 6.12% | 2.6% |
+| rollbackRound() | 3.10% | 4.11% | 2.7% |
+
+The absolute cycle estimates were calculated by multiplying each function's sampled cycle share by the approximate total event count.
+
+The previous profile was collected before memory packing, so the comparison reflects the combined effects of memory packing and candidate bitmasks.
+
+The functions arePossibilitiesSame() and removePossibilitiesInOneFromTwo() are no longer individually visible above the 0.5% reporting threshold.
+
+#### Discussion
+
+The profile confirms that repeated candidate queries became substantially less expensive.
+
+Although mark() and rollbackRound() account for larger relative shares of execution time, their estimated absolute cycle consumption remains approximately unchanged.
+
+The remaining bottlenecks are primarily logical solving rules, including hidden singles, hidden pairs, pointing reductions and box/line reductions. Together, these functions account for 67.79% of sampled CPU cycles.
+
+The results demonstrate how optimizing one part of a program changes the distribution of its remaining performance bottlenecks.
+
+Further optimization should be guided by the updated profile and coordinated with the other team members.
