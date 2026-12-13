@@ -23,6 +23,7 @@
 
 #include <cstdlib>
 #include <iostream>
+#include <cassert>
 
 #include "qqwing.hpp"
 
@@ -104,6 +105,42 @@ namespace qqwing {
 	static inline int getPossibilityIndex(int valueIndex, int cell);
 	static inline int rowColumnToCell(int row, int column);
 	static inline int sectionToCell(int section, int offset);
+
+	namespace {
+	const int PEER_COUNT = 20;
+
+	struct PeerTable {
+		unsigned short offsets[BOARD_SIZE][PEER_COUNT];
+
+		PeerTable(){
+			for (int position=0; position<BOARD_SIZE; position++){
+				int row = cellToRow(position);
+				int col = cellToColumn(position);
+				int section = cellToSection(position);
+				int count = 0;
+
+				for (int peer=0; peer<BOARD_SIZE; peer++){
+					if (peer == position) continue;
+
+					if (cellToRow(peer) == row ||
+						cellToColumn(peer) == col ||
+						cellToSection(peer) == section){
+
+						assert(count < PEER_COUNT);
+
+						offsets[position][count++] =
+							getPossibilityIndex(0,peer);
+					}
+				}
+
+				assert(count == PEER_COUNT);
+			}
+		}
+	};
+
+	// Board geometry is fixed; compute peer offsets once for all boards.
+	static const PeerTable peerTable;
+}
 
 	/**
 	 * Create a new Sudoku board
@@ -1300,59 +1337,38 @@ namespace qqwing {
 	 * @param round Round to mark for rollback purposes
 	 * @param value The value to go in the square at the given position
 	 */
-	void SudokuBoard::mark(int position, int round, int value){
-		if (solution[position] != 0) throw ("Marking position that already has been marked.");
-		if (solutionRound[position] !=0) throw ("Marking position that was marked another round.");
-		int valIndex = value-1;
-		solution[position] = value;
 
-		int possInd = getPossibilityIndex(valIndex,position);
-		if (possibilities[possInd] != 0) throw ("Marking impossible position.");
+void SudokuBoard::mark(int position, int round, int value){
+	if (solution[position] != 0) throw ("Marking position that already has been marked.");
+	if (solutionRound[position] != 0) throw ("Marking position that was marked another round.");
+	int valIndex = value-1;
+	solution[position] = value;
 
-		// Take this value out of the possibilities for everything in the row
-		solutionRound[position] = round;
-		int rowStart = cellToRow(position)*ROW_COL_SEC_SIZE;
-		for (int col=0; col<ROW_COL_SEC_SIZE; col++){
-			int rowVal=rowStart+col;
-			int valPos = getPossibilityIndex(valIndex,rowVal);
-			//cout << "Row Start: " << rowStart << " Row Value: " << rowVal << " Value Position: " << valPos << endl;
-			if (possibilities[valPos] == 0){
-				possibilities[valPos] = round;
-			}
+	int possInd = getPossibilityIndex(valIndex,position);
+	if (possibilities[possInd] != 0) throw ("Marking impossible position.");
+
+	solutionRound[position] = round;
+
+	// Eliminate this value from the 20 distinct peers.
+	const unsigned short* offsets = peerTable.offsets[position];
+
+	for (int i=0; i<PEER_COUNT; i++){
+		int valPos = offsets[i]+valIndex;
+
+		if (possibilities[valPos] == 0){
+			possibilities[valPos] = round;
 		}
-
-		// Take this value out of the possibilities for everything in the column
-		int colStart = cellToColumn(position);
-		{for (int i=0; i<ROW_COL_SEC_SIZE; i++){
-			int colVal=colStart+(ROW_COL_SEC_SIZE*i);
-			int valPos = getPossibilityIndex(valIndex,colVal);
-			//cout << "Col Start: " << colStart << " Col Value: " << colVal << " Value Position: " << valPos << endl;
-			if (possibilities[valPos] == 0){
-				possibilities[valPos] = round;
-			}
-		}}
-
-		// Take this value out of the possibilities for everything in section
-		int secStart = cellToSectionStartCell(position);
-		{for (int i=0; i<GRID_SIZE; i++){
-			for (int j=0; j<GRID_SIZE; j++){
-				int secVal=secStart+i+(ROW_COL_SEC_SIZE*j);
-				int valPos = getPossibilityIndex(valIndex,secVal);
-				//cout << "Sec Start: " << secStart << " Sec Value: " << secVal << " Value Position: " << valPos << endl;
-				if (possibilities[valPos] == 0){
-					possibilities[valPos] = round;
-				}
-			}
-		}}
-
-		//This position itself is determined, it should have possibilities.
-		{for (int valIndex=0; valIndex<ROW_COL_SEC_SIZE; valIndex++){
-			int valPos = getPossibilityIndex(valIndex,position);
-			if (possibilities[valPos] == 0){
-				possibilities[valPos] = round;
-			}
-		}}
 	}
+
+	// A marked cell has no remaining candidates.
+	int base = getPossibilityIndex(0,position);
+
+	for (int i=0; i<ROW_COL_SEC_SIZE; i++){
+		if (possibilities[base+i] == 0){
+			possibilities[base+i] = round;
+		}
+	}
+}
 
 	/**
 	 * print the given BOARD_SIZEd array of ints
