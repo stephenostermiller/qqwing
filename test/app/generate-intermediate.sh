@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # qqwing - Sudoku solver and generator
 # Copyright (C) 2014 Stephen Ostermiller
 #

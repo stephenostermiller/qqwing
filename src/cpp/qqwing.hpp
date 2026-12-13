@@ -24,6 +24,7 @@
 
 	#include <string>
 	#include <vector>
+	#include <cstdint>
 
 	namespace qqwing {
 
@@ -150,7 +151,9 @@
 				 * in the solution were placed.  Useful for backing
 				 * out solve branches that don't lead to a solution.
 				 */
-				int* solutionRound;
+				// int* solutionRound;
+				// Round values fit into 16 bits, reducing memory usage.
+				std::uint16_t* solutionRound;
 
 				/**
 				 * The 729 integers that make up a the possible
@@ -163,7 +166,18 @@
 				 * which it was determined that it could not be
 				 * a possibility.
 				 */
-				int* possibilities;
+				// int* possibilities;
+				// Store candidate elimination rounds using 16-bit integers.
+				// Zero still represents an available candidate.
+				std::uint16_t* possibilities;
+
+				/**
+				 * Available candidates for each cell.
+				 * Bit i is set if value i+1 is still possible.
+				 */
+				// A few extra entries so boardState() can run over a
+				// multiple of 8 cells (see BOARD_SIZE_PADDED in qqwing.cpp).
+				std::uint16_t candidateMasks[BOARD_SIZE+7];
 
 				/**
 				 * An array the size of the board (81) containing each
@@ -223,9 +237,13 @@
 				bool solve(int round);
 				int countSolutions(bool limitToTwo);
 				int countSolutions(int round, bool limitToTwo);
-				bool guess(int round, int guessNumber);
+				int findGuessCandidates(int& position, int* values);
+				void markGuess(int round, int position, int value);
 				bool isImpossible();
+				enum BoardState { UNDECIDED, SOLVED, IMPOSSIBLE };
+				int boardState();
 				void rollbackRound(int round);
+				void rollbackRounds(int firstRound, int lastRound);
 				bool pointingRowReduction(int round);
 				bool rowBoxReduction(int round);
 				bool colBoxReduction(int round);
@@ -234,6 +252,7 @@
 				bool hiddenPairInColumn(int round);
 				bool hiddenPairInSection(int round);
 				void mark(int position, int round, int value);
+				inline void eliminateCandidate(int index, int position, int valIndex, int round);
 				int findPositionWithFewestPossibilities();
 				bool handleNakedPairs(int round);
 				int countPossibilities(int position);
