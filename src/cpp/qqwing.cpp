@@ -161,6 +161,11 @@ namespace qqwing {
 
 	}
 
+	// boardState() runs over 88 cells instead of 81: GCC -O2 only
+	// vectorizes a loop when its length is a multiple of the vector width.
+	// The 7 extra cells count as filled, so they never change the result.
+	static const int BOARD_SIZE_PADDED = 88;
+
 	inline void SudokuBoard::eliminateCandidate(
 			int index, int position, int valIndex, int round){
 
@@ -173,8 +178,7 @@ namespace qqwing {
 	 */
 	SudokuBoard::SudokuBoard() :
 		puzzle ( new int[BOARD_SIZE] ),
-		// One extra entry that always stays 0: the sentinel for nextUnsolvedCell().
-		solution ( new int[BOARD_SIZE+1]() ),
+		solution ( new int[BOARD_SIZE_PADDED] ),
 		solutionRound ( new std::uint16_t[BOARD_SIZE] ),
 		possibilities ( new std::uint16_t[POSSIBILITY_SIZE] ),
 		randomBoardArray ( new int[BOARD_SIZE] ),
@@ -188,6 +192,10 @@ namespace qqwing {
 	{
 		{for (int i=0; i<BOARD_SIZE; i++){
 			randomBoardArray[i] = i;
+		}}
+		{for (int i=BOARD_SIZE; i<BOARD_SIZE_PADDED; i++){
+			solution[i] = 1;
+			candidateMasks[i] = 1;
 		}}
 		{for (int i=0; i<ROW_COL_SEC_SIZE; i++){
 			randomPossibilityArray[i] = i;
@@ -721,43 +729,34 @@ namespace qqwing {
 		}
 	}
 
-	/**
-	 * First unsolved cell at or after position.  solution[BOARD_SIZE] is
-	 * always 0 (sentinel), so the loop stops there without a bound check.
-	 */
-	static inline int nextUnsolvedCell(const int* solution, int position){
-		while (solution[position] != 0) position++;
-		return position;
-	}
-
-
 	bool SudokuBoard::isSolved(){
-		return nextUnsolvedCell(solution, 0) == BOARD_SIZE;
-	}
-
-	bool SudokuBoard::isImpossible(){
-		for (int position=0; position<BOARD_SIZE; position++){
-			if (solution[position] == 0 &&
-				candidateMasks[position] == 0){
-
-				return true;
+		{for (int i=0; i<BOARD_SIZE; i++){
+			if (solution[i] == 0){
+				return false;
 			}
-		}
-
-		return false;
+		}}
+		return true;
 	}
 
 	/**
 	 * Does isSolved() and isImpossible() in one pass over the board.
+	 * The loop has no "if" inside, so the compiler can vectorize it.
+	 * A cell is impossible when it is empty and has no candidates left.
 	 */
 	int SudokuBoard::boardState(){
-		int position = nextUnsolvedCell(solution, 0);
-		if (position == BOARD_SIZE) return SOLVED;
-		do {
-			if (candidateMasks[position] == 0) return IMPOSSIBLE;
-			position = nextUnsolvedCell(solution, position+1);
-		} while (position < BOARD_SIZE);
-		return UNDECIDED;
+		int empty = 0;
+		int dead = 0;
+		for (int position=0; position<BOARD_SIZE_PADDED; position++){
+			int unsolved = solution[position] == 0;
+			empty += unsolved;
+			dead += unsolved & (candidateMasks[position] == 0);
+		}
+		if (dead) return IMPOSSIBLE;
+		return empty ? UNDECIDED : SOLVED;
+	}
+
+	bool SudokuBoard::isImpossible(){
+		return boardState() == IMPOSSIBLE;
 	}
 
 	int SudokuBoard::findPositionWithFewestPossibilities(){
@@ -788,11 +787,11 @@ namespace qqwing {
 	 */
 	int SudokuBoard::findGuessCandidates(int& position, int* values){
 		position = findPositionWithFewestPossibilities();
+		unsigned int mask = candidateMasks[position];
 		int count = 0;
 		{for (int i=0; i<ROW_COL_SEC_SIZE; i++){
 			int valIndex = randomPossibilityArray[i];
-			int valPos = getPossibilityIndex(valIndex,position);
-			if (possibilities[valPos] == 0){
+			if (mask & (1u << valIndex)){
 				values[count++] = valIndex+1;
 			}
 		}}

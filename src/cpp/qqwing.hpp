@@ -175,7 +175,9 @@
 				 * Available candidates for each cell.
 				 * Bit i is set if value i+1 is still possible.
 				 */
-				std::uint16_t candidateMasks[BOARD_SIZE];
+				// A few extra entries so boardState() can run over a
+				// multiple of 8 cells (see BOARD_SIZE_PADDED in qqwing.cpp).
+				std::uint16_t candidateMasks[BOARD_SIZE+7];
 
 				/**
 				 * An array the size of the board (81) containing each
