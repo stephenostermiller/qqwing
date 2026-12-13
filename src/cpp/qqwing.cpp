@@ -140,6 +140,25 @@ namespace qqwing {
 
 	// Board geometry is fixed; compute peer offsets once for all boards.
 	static const PeerTable peerTable;
+
+	// Precompute the number of available candidates
+	// for every possible 9-bit mask.
+	struct CandidateCountTable {
+		unsigned char counts[1 << ROW_COL_SEC_SIZE];
+
+		CandidateCountTable(){
+			counts[0] = 0;
+
+			for (unsigned int i=1;
+				i<(1u << ROW_COL_SEC_SIZE); i++){
+
+				counts[i] = counts[i >> 1]+(i & 1u);
+			}
+		}
+	};
+
+	static const CandidateCountTable candidateCounts;
+
 	}
 
 	inline void SudokuBoard::eliminateCandidate(
@@ -679,37 +698,34 @@ namespace qqwing {
 
 	bool SudokuBoard::isImpossible(){
 		for (int position=0; position<BOARD_SIZE; position++){
-			if (solution[position] == 0){
-				int count = 0;
-				for (int valIndex=0; valIndex<ROW_COL_SEC_SIZE; valIndex++){
-					int valPos = getPossibilityIndex(valIndex,position);
-					if (possibilities[valPos] == 0) count++;
-				}
-				if (count == 0) {
-					return true;
-				}
+			if (solution[position] == 0 &&
+				candidateMasks[position] == 0){
+
+				return true;
 			}
 		}
+
 		return false;
 	}
 
 	int SudokuBoard::findPositionWithFewestPossibilities(){
 		int minPossibilities = 10;
 		int bestPosition = 0;
-		{for (int i=0; i<BOARD_SIZE; i++){
+
+		for (int i=0; i<BOARD_SIZE; i++){
 			int position = randomBoardArray[i];
+
 			if (solution[position] == 0){
-				int count = 0;
-				for (int valIndex=0; valIndex<ROW_COL_SEC_SIZE; valIndex++){
-					int valPos = getPossibilityIndex(valIndex,position);
-					if (possibilities[valPos] == 0) count++;
-				}
+				int count =
+					candidateCounts.counts[candidateMasks[position]];
+
 				if (count < minPossibilities){
 					minPossibilities = count;
 					bestPosition = position;
 				}
 			}
-		}}
+		}
+
 		return bestPosition;
 	}
 
@@ -733,6 +749,21 @@ namespace qqwing {
 	}
 
 	bool SudokuBoard::singleSolveMove(int round){
+
+	#ifdef QQWING_VERIFY_MASKS
+		for (int p=0; p<BOARD_SIZE; p++){
+			for (int v=0; v<ROW_COL_SEC_SIZE; v++){
+				bool fromArray =
+					possibilities[getPossibilityIndex(v,p)] == 0;
+
+				bool fromMask =
+					(candidateMasks[p] & (1u << v)) != 0;
+
+				assert(fromArray == fromMask);
+			}
+		}
+	#endif
+
 		if (onlyPossibilityForCell(round)) return true;
 		if (onlyValueInSection(round)) return true;
 		if (onlyValueInRow(round)) return true;
@@ -933,38 +964,32 @@ namespace qqwing {
 	}
 
 	int SudokuBoard::countPossibilities(int position){
-		int count = 0;
-		for (int valIndex=0; valIndex<ROW_COL_SEC_SIZE; valIndex++){
-			int valPos = getPossibilityIndex(valIndex,position);
-			if (possibilities[valPos] == 0) count++;
-		}
-		return count;
+		return candidateCounts.counts[candidateMasks[position]];
 	}
 
 	bool SudokuBoard::arePossibilitiesSame(int position1, int position2){
-		for (int valIndex=0; valIndex<ROW_COL_SEC_SIZE; valIndex++){
-			int valPos1 = getPossibilityIndex(valIndex,position1);
-			int valPos2 = getPossibilityIndex(valIndex,position2);
-			if ((possibilities[valPos1] == 0 || possibilities[valPos2] == 0) && (possibilities[valPos1] != 0 || possibilities[valPos2] != 0)){
-				return false;
-			}
-		}
-		return true;
+		return candidateMasks[position1] == candidateMasks[position2];
 	}
 
-	bool SudokuBoard::removePossibilitiesInOneFromTwo(int position1, int position2, int round){
-		bool doneSomething = false;
-		for (int valIndex=0; valIndex<ROW_COL_SEC_SIZE; valIndex++){
-			int valPos1 = getPossibilityIndex(valIndex,position1);
-			int valPos2 = getPossibilityIndex(valIndex,position2);
-			if (possibilities[valPos1] == 0 &&
-				possibilities[valPos2] == 0){
+	bool SudokuBoard::removePossibilitiesInOneFromTwo(
+			int position1, int position2, int round){
 
-				eliminateCandidate(valPos2,position2,valIndex,round);
-				doneSomething = true;
-			}
+		unsigned int common =
+			candidateMasks[position1] & candidateMasks[position2];
+
+		if (common == 0) return false;
+
+		while (common != 0){
+			int valIndex = __builtin_ctz(common);
+			int valPos = getPossibilityIndex(valIndex,position2);
+
+			eliminateCandidate(valPos,position2,valIndex,round);
+
+			// Remove the lowest set bit.
+			common &= common-1;
 		}
-		return doneSomething;
+
+		return true;
 	}
 
 	bool SudokuBoard::hiddenPairInColumn(int round){
@@ -1321,27 +1346,30 @@ namespace qqwing {
 	 * This method will look for a cell that has only one possibility.  This type
 	 * of cell is often called a "single"
 	 */
+
 	bool SudokuBoard::onlyPossibilityForCell(int round){
 		for (int position=0; position<BOARD_SIZE; position++){
 			if (solution[position] == 0){
-				int count = 0;
-				int lastValue = 0;
-				for (int valIndex=0; valIndex<ROW_COL_SEC_SIZE; valIndex++){
-					int valPos = getPossibilityIndex(valIndex,position);
-					if (possibilities[valPos] == 0){
-						count++;
-						lastValue=valIndex+1;
-					}
-				}
-				if (count == 1){
-					mark(position, round, lastValue);
-					if (logHistory || recordHistory) addHistoryItem(new LogItem(round, LogItem::SINGLE, lastValue, position));
+				unsigned int mask = candidateMasks[position];
+
+				// Check whether exactly one candidate remains.
+				if (mask != 0 && (mask & (mask-1)) == 0){
+					int value = __builtin_ctz(mask)+1;
+
+					mark(position, round, value);
+
+					if (logHistory || recordHistory)
+						addHistoryItem(new LogItem(
+							round, LogItem::SINGLE, value, position));
+
 					return true;
 				}
 			}
 		}
+
 		return false;
 	}
+
 
 	/**
 	 * Mark the given value at the given position.  Go through
